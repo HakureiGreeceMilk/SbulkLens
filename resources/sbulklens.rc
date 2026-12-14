@@ -1,0 +1,33 @@
+#include <winver.h>
+
+101 ICON "sbulklens.ico"
+1 24 "app.manifest"
+
+1 VERSIONINFO
+ FILEVERSION 1,2,3,0
+ PRODUCTVERSION 1,2,3,0
+ FILEFLAGSMASK 0x3fL
+ FILEFLAGS 0x0L
+ FILEOS 0x40004L
+ FILETYPE 0x1L
+ FILESUBTYPE 0x0L
+BEGIN
+    BLOCK "StringFileInfo"
+    BEGIN
+        BLOCK "080404b0"
+        BEGIN
+            VALUE "CompanyName", "Showayo"
+            VALUE "FileDescription", "SbulkLens - Visual Disk Space Analyzer"
+            VALUE "FileVersion", "1.2.3.0"
+            VALUE "InternalName", "SbulkLens"
+            VALUE "LegalCopyright", "Copyright (C) 2026 Showayo"
+            VALUE "OriginalFilename", "SbulkLens.exe"
+            VALUE "ProductName", "SbulkLens"
+            VALUE "ProductVersion", "1.2.3.0"
+        END
+    END
+    BLOCK "VarFileInfo"
+    BEGIN
+        VALUE "Translation", 0x804, 1200
+    END
+END

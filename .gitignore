@@ -1,0 +1,19 @@
+# Build outputs
+/build/
+/build-cmake/
+/dist/
+
+# Generated test data and scratch files
+/tests/tmp/
+/tests/demo_tree/
+/tests/del_case/
+
+# Local temporary toolchains used during verification
+/.toolchain/
+/.probe/
+
+# Editor/OS noise
+*.user
+*.suo
+Thumbs.db
+desktop.ini
