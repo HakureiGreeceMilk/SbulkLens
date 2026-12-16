@@ -6,6 +6,7 @@
 SbulkLens 是一个轻量、响应迅速的 Windows 原生磁盘空间分析工具：选择盘符、文件夹或“所有本地磁盘”，在后台递归扫描目录树，并用可下钻的 Squarified Treemap 展示目录与文件的占用情况。扫描过程不会阻塞界面，可随时拖动、暂停、继续或取消。
 
 > 本项目为独立实现，与 SpaceSniffer 没有关联，也未使用其源码、图标、名称或界面素材。
+> 介绍视频：https://www.bilibili.com/video/BV1C1UNzoE7o
 
 ![SbulkLens 主界面](docs/screenshots/treemap.png)
 
