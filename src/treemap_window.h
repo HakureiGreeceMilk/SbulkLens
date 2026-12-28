@@ -62,6 +62,7 @@ private:
     void PlaceTip();
     void EnsureTipWindow();
     void UpdateCursor(int sceneIndex);
+    void InvalidateHoverRegion(int oldIndex, int newIndex);
 
     TreemapHost* m_host;
     HWND m_hwnd;
@@ -77,6 +78,7 @@ private:
     int m_cacheW;
     int m_cacheH;
     int m_hover;
+    int m_cursorKind;
     bool m_tracking;
     std::wstring m_tipTitle;
     std::wstring m_tipPath;

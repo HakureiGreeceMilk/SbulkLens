@@ -1489,8 +1489,14 @@ bool MainWindow::LocateSourceInApp(int sourceIndex, bool zoomIntoDirectory, cons
 // ------------------------- treemap host callbacks -------------------------
 
 void MainWindow::TmOnHover(int sceneIndex) {
+    if (m_hoverScene == sceneIndex) return;
     m_hoverScene = sceneIndex;
-    if (m_hwnd) InvalidateRect(m_hwnd, NULL, FALSE);
+    // 悬停索引仅用于右侧“项目详情”卡片，只刷新该卡片而非整窗，避免方块间移动触发全界面重绘。
+    if (m_hwnd) {
+        RECT rc = m_rcDetails;
+        InflateRect(&rc, 2, 2);
+        InvalidateRect(m_hwnd, &rc, FALSE);
+    }
 }
 
 void MainWindow::TmOnSelect(int sceneIndex) {
