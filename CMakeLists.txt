@@ -1,16 +1,8 @@
 cmake_minimum_required(VERSION 3.16)
 project(SbulkLens VERSION 1.2.3 LANGUAGES CXX)
 
-# Modern compilers use C++20 as recommended. The old MinGW 4.9.2 toolchain that ships in
-# some offline Windows environments lacks C++17/20 support, so it falls back to C++11.
-if(MSVC)
-    set(SBULKLENS_CXX_STANDARD 20)
-elseif(CMAKE_CXX_COMPILER_VERSION VERSION_GREATER_EQUAL 10.0)
-    set(SBULKLENS_CXX_STANDARD 20)
-else()
-    set(SBULKLENS_CXX_STANDARD 11)
-endif()
-set(CMAKE_CXX_STANDARD ${SBULKLENS_CXX_STANDARD})
+# Official toolchain is Clang + Full LTO (C++20). MSVC/GCC remain buildable, but C++20 is required.
+set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_CXX_EXTENSIONS OFF)
 
@@ -114,3 +106,13 @@ if(MSVC)
     target_compile_options(sbulklens_tests PRIVATE /utf-8)
 endif()
 add_test(NAME sbulklens_core_tests COMMAND sbulklens_tests "${CMAKE_CURRENT_BINARY_DIR}/ctest_tmp")
+
+# Standardized Clang + Full LTO configuration (-O3 -flto with LLD). All translation units and the
+# final link step must carry -flto consistently for ld.lld to run full-program optimization.
+if(CMAKE_CXX_COMPILER_ID MATCHES "Clang")
+    foreach(_tgt sbulklens_core SbulkLens sbulklens_tests)
+        target_compile_options(${_tgt} PRIVATE -O3 -flto)
+    endforeach()
+    target_link_options(SbulkLens PRIVATE -flto -fuse-ld=lld)
+    target_link_options(sbulklens_tests PRIVATE -flto -fuse-ld=lld)
+endif()

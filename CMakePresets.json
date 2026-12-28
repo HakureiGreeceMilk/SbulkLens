@@ -1,0 +1,32 @@
+{
+  "version": 3,
+  "cmakeMinimumRequired": {
+    "major": 3,
+    "minor": 20,
+    "patch": 0
+  },
+  "configurePresets": [
+    {
+      "name": "clang-lto",
+      "displayName": "Clang + Full LTO (C++20)",
+      "generator": "MinGW Makefiles",
+      "binaryDir": "${sourceDir}/build-cmake/clang-lto",
+      "cacheVariables": {
+        "CMAKE_BUILD_TYPE": {
+          "type": "STRING",
+          "value": "Release"
+        },
+        "CMAKE_CXX_COMPILER": {
+          "type": "FILEPATH",
+          "value": "clang++"
+        }
+      }
+    }
+  ],
+  "buildPresets": [
+    {
+      "name": "clang-lto",
+      "configurePreset": "clang-lto"
+    }
+  ]
+}

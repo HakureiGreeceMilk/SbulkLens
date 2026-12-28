@@ -69,8 +69,8 @@ SbulkLens 是一个轻量、响应迅速的 Windows 原生磁盘空间分析工�
 ## 技术栈
 
 - **C++ + Win32 API + GDI+**：界面与 Treemap 全部自绘，不依赖 Qt、Electron 等第三方 GUI 框架。
-- C++ 标准按编译器自动选择：现代 MSVC / GCC / Clang 使用 **C++20**；旧版 GCC（如 TDM-GCC 4.9.2）自动回退到 **C++11**。
-- **CMake**（≥ 3.16）构建，Windows GUI 子系统；另提供直接调用 MinGW g++ 的 PowerShell 构建脚本。
+- 官方编译器方案统一为 **Clang + Full LTO**（`-std=c++20 -O3 -flto -fuse-ld=lld`，LLD 链接器），搭配 MinGW-w64 头文件与系统库，并静态链接 C++ 运行时；GCC / MSVC 非官方发布配置。
+- **CMake**（≥ 3.16，`clang-lto` 预设需 ≥ 3.20）或官方 PowerShell 脚本 `scripts/build.ps1`（直接调用 `clang++` + `ld.lld`）构建，Windows GUI 子系统。
 - 运行时仅依赖 Windows 组件：Win32 API、GDI+、Common Controls v6、Shell/COM；无需额外 DLL。
 
 ## 目录结构
@@ -78,6 +78,7 @@ SbulkLens 是一个轻量、响应迅速的 Windows 原生磁盘空间分析工�
 ```text
 SbulkLens/
 ├─ CMakeLists.txt
+├─ CMakePresets.json           # Clang-LTO CMake 配置预设
 ├─ README.md
 ├─ .gitignore
 ├─ src/
@@ -101,7 +102,7 @@ SbulkLens/
 ├─ tests/
 │  └─ test_core.cpp            # 核心自动化测试（166 项断言）
 ├─ scripts/
-│  ├─ build.ps1                # MinGW g++ 构建脚本
+│  ├─ build.ps1                # Clang + Full LTO（LLD）官方构建脚本
 │  ├─ cmake_set_integrity.cmake
 │  ├─ test_core.ps1            # 运行核心测试
 │  ├─ gui_smoke_test.ps1       # GUI 烟雾测试
@@ -115,53 +116,44 @@ SbulkLens/
 
 ## 构建
 
-环境要求：Windows 10/11 x64，以及 MinGW-w64（g++、windres、mingw32-make）或 Visual Studio 2022（MSVC）。
+官方编译器规范：**Clang + Full LTO（C++20）**，链接器固定为 **LLD**（`-fuse-ld=lld`），优化参数为 `-O3 -flto`。
 
-### 方式 A：CMake
+环境要求：Windows 10/11 x64，以及：
+- **LLVM Clang**（含 `clang++.exe` 与 `ld.lld.exe`，发布实测 Clang 23.1.8）：MSYS2 `mingw-w64-ucrt-x86_64-clang` / `lld`，或 LLVM 官方包。
+- **MinGW-w64 头文件、系统库与 `windres`**：为 Clang 提供 `windows.h`、Win32 导入库与资源编译器；C++ 运行库默认静态链接，生成的 exe 不依赖 `libstdc++-6.dll` 等 MinGW DLL。
+- CMake 方式另需 CMake（≥ 3.16，使用 `CMakePresets.json` 需 ≥ 3.20）与 `mingw32-make`。
 
-MinGW-w64（将编译器路径替换为本机实际路径）：
-
-```powershell
-cmake -S . -B build-cmake -G "MinGW Makefiles" -DCMAKE_BUILD_TYPE=Release `
-  -DCMAKE_CXX_COMPILER="C:/msys64/mingw64/bin/g++.exe" `
-  -DCMAKE_MAKE_PROGRAM="C:/msys64/mingw64/bin/mingw32-make.exe" `
-  -DCMAKE_RC_COMPILER="C:/msys64/mingw64/bin/windres.exe"
-
-cmake --build build-cmake --parallel 4
-ctest --test-dir build-cmake --output-on-failure
-```
-
-输出：`build-cmake/bin/SbulkLens.exe` 与 `build-cmake/bin/sbulklens_tests.exe`。
-
-MSVC（VS 2022）：
+### 方式 A：CMake（Clang-LTO 预设）
 
 ```powershell
-cmake -S . -B build-cmake -G "Visual Studio 17 2022" -A x64
-cmake --build build-cmake --config Release
-ctest --test-dir build-cmake -C Release --output-on-failure
+cmake --preset clang-lto
+cmake --build --preset clang-lto --parallel 4
+ctest --test-dir build-cmake/clang-lto --output-on-failure
 ```
 
 说明：
-- MinGW 下由 `CMakeLists.txt` 的自定义命令调用 `windres` 编译资源；MSVC 下自动启用 RC 语言。
-- 现代编译器默认启用 C++20；旧版 GCC 会回退到 C++11。
-- 源码为 UTF-8 无 BOM；MSVC 目标已启用 `/utf-8`。
+- `CMakeLists.txt` 检测到 Clang 时会自动为全部目标加上 `-O3 -flto` 编译选项和 `-flto -fuse-ld=lld` 链接选项，统一使用 **C++20**（不再回退 C++11）。
+- 预设输出目录为 `build-cmake/clang-lto`，生成 `bin\SbulkLens.exe` 与 `bin\sbulklens_tests.exe`。若 `clang++` 不在 `PATH`，可在 `CMakePresets.json` 中填写其绝对路径。
+- MinGW 目标下由 `CMakeLists.txt` 的自定义命令调用 `windres` 编译资源；源码为 UTF-8 无 BOM。
 
-### 方式 B：PowerShell 构建脚本
-
-适用于只有 MinGW-w64 工具链的环境：
+### 方式 B：PowerShell 构建脚本（官方推荐，无需 CMake）
 
 ```powershell
 powershell -ExecutionPolicy Bypass -File scripts\build.ps1 -Clean -StopRunning
 ```
 
-- 脚本优先使用 `PATH` 中的 `g++` / `windres`；未找到时会尝试脚本中预设的本机工具链路径，可按需调整。
-- 输出：`dist\SbulkLens.exe`、`build\sbulklens_tests.exe`。
+- 默认使用 `PATH` 中的 `clang++.exe`（找不到时依次尝试 `C:\Program Files\LLVM\bin`、MSYS2 `ucrt64`/`mingw64`），并强制要求同目录或 `PATH` 下存在 `ld.lld.exe`。
+- 默认 Clang 使用自身 sysroot，链接时带 `-static-libgcc -static-libstdc++` 保证无 MinGW 运行时 DLL 依赖。
+- 可选参数（当 Clang 与 MinGW 库分属不同前缀、需显式配对时）：
+  - `-ClangBin <clang++路径或所在bin目录>`（或环境变量 `SBULKLENS_CLANGXX`）：指定 Clang。
+  - `-MingwSysroot <MinGW根目录>`（或 `SBULKLENS_MINGW_SYSROOT`）：显式指定头文件与库根目录；此时以 `-nostdlib` 精确链接 `crt2u.o` 和静态 `libstdc++.a` / `libgcc.a`。
+  - `-Windres <windres.exe路径>`、`-WindresCpp <gcc预处理器路径>`：避免 `windres` 误调用其他环境（如不同运行库前缀）下的 `gcc`。
+- 输出：`dist\SbulkLens.exe` 与 `build\sbulklens_tests.exe`，并自动将根目录预编译的 `SbulkLens.exe` 同步为本次 Clang-LTO 产物。
 - `-StopRunning` 会在构建前关闭已运行的 SbulkLens，避免 exe 被占用导致链接失败。
-- 构建脚本会同时设置构建产物与输出目录的 Windows 完整性标签，避免在受限的开发目录中运行时被系统安全策略限制。
 
 ## 运行
 
-可直接运行仓库根目录的 `SbulkLens.exe`；若从源码构建，可执行文件位于 `dist\SbulkLens.exe`（方式 B）或 `build-cmake\bin\SbulkLens.exe`（方式 A）。
+可直接运行仓库根目录的 `SbulkLens.exe`；若从源码构建，可执行文件位于 `dist\SbulkLens.exe`（方式 B）或 `build-cmake/clang-lto/bin/SbulkLens.exe`（方式 A）。
 
 ```powershell
 .\SbulkLens.exe
@@ -210,7 +202,7 @@ GUI 烟雾测试（真实窗口 + 整盘扫描）：
 ```powershell
 powershell -ExecutionPolicy Bypass -File scripts\gui_smoke_test.ps1
 # 也可指定其他构建产物
-powershell -ExecutionPolicy Bypass -File scripts\gui_smoke_test.ps1 -ExePath .\build-cmake\bin\SbulkLens.exe
+powershell -ExecutionPolicy Bypass -File scripts\gui_smoke_test.ps1 -ExePath .\build-cmake/clang-lto/bin/SbulkLens.exe
 ```
 
 覆盖启动与窗口定位、整盘扫描响应性、暂停/继续、取消延迟与退出清理（共 21 项检查）。CMake 构建也可用 `ctest --test-dir build-cmake --output-on-failure` 运行测试。
@@ -220,7 +212,7 @@ powershell -ExecutionPolicy Bypass -File scripts\gui_smoke_test.ps1 -ExePath .\b
 
 ## 已知限制
 
-1. **C++20 与 MSVC 构建路径未在发布环境实测**：发布版本使用 MinGW-w64 GCC 4.9.2（C++11 模式）构建；现代编译器会自动切换到 C++20。
+1. **官方编译器固定为 Clang + LTO**：发布版本使用 Clang（C++20，`-O3 -flto -fuse-ld=lld`）构建；MSVC 路径与旧版 GCC 的 C++11 回退不再属于官方发布配置。
 2. **未使用 Qt**：界面基于 Win32 + GDI+；支持系统 DPI 感知，但尚未处理运行时跨显示器的 Per-Monitor DPI 变化。
 3. **硬链接未去重**：同一文件通过硬链接多次出现时会重复计入逻辑大小/占用。
 4. **重解析点全部跳过**（包括符号链接、junction、OneDrive Files On-Demand 占位文件等）；因此全盘扫描结果可能小于资源管理器显示的大小。
