@@ -21,7 +21,7 @@ float F(float v) { return v; }
 TreemapWindow::TreemapWindow(TreemapHost* host)
     : m_host(host), m_hwnd(NULL), m_tip(NULL), m_instance(NULL), m_scale(1.0f),
       m_cacheDC(NULL), m_cacheBmp(NULL), m_cacheOld(NULL), m_cacheW(0), m_cacheH(0),
-      m_hover(-1), m_tracking(false), m_tipAccent(CAT_OTHER) {
+      m_hover(-1), m_cursorKind(-1), m_tracking(false), m_tipAccent(CAT_OTHER) {
     m_tipAccent = theme::CategoryColor(CAT_OTHER);
 }
 
@@ -213,7 +213,8 @@ void TreemapWindow::EnsureTipWindow() {
         WNDCLASSEXW wc;
         ZeroMemory(&wc, sizeof(wc));
         wc.cbSize = sizeof(wc);
-        wc.style = CS_HREDRAW | CS_VREDRAW | CS_DROPSHADOW;
+        // 不使用 CS_DROPSHADOW：带阴影的顶层弹窗每次移动都会迫使 DWM 重算阴影，导致悬浮窗拖动卡顿。
+        wc.style = CS_HREDRAW | CS_VREDRAW;
         wc.lpfnWndProc = &TreemapWindow::TipWndProc;
         wc.hInstance = m_instance;
         wc.hCursor = LoadCursor(NULL, IDC_ARROW);
@@ -254,7 +255,16 @@ void TreemapWindow::PlaceTip() {
     if (y + th > work.bottom - 8) y = pt.y - th - (int)(16.0f * m_scale);
     if (x < work.left + 8) x = work.left + 8;
     if (y < work.top + 8) y = work.top + 8;
-    SetWindowPos(m_tip, HWND_TOPMOST, x, y, 0, 0, SWP_NOSIZE | SWP_NOACTIVATE | SWP_SHOWWINDOW);
+    // 仅位置变化或首次显示时移动；已可见时保持 Z 序（SWP_NOZORDER）且不带 SWP_SHOWWINDOW，
+    // 让 DWM 直接平移已有窗口表面，不重算层级也不触发窗口内容重绘。
+    bool visible = IsWindowVisible(m_tip) != 0;
+    if (!visible || wr.left != x || wr.top != y) {
+        if (visible) {
+            SetWindowPos(m_tip, NULL, x, y, 0, 0, SWP_NOSIZE | SWP_NOACTIVATE | SWP_NOZORDER | SWP_NOREDRAW);
+        } else {
+            SetWindowPos(m_tip, HWND_TOPMOST, x, y, 0, 0, SWP_NOSIZE | SWP_NOACTIVATE | SWP_SHOWWINDOW);
+        }
+    }
 }
 
 void TreemapWindow::UpdateTip(int sceneIndex) {
@@ -295,18 +305,49 @@ void TreemapWindow::UpdateTip(int sceneIndex) {
     }
     EnsureTipWindow();
     if (m_tip) {
-        InvalidateRect(m_tip, NULL, FALSE);
+        // 立即同步画出最新文案，再移动到目标位置，避免排队等 WM_PAINT 导致看到旧内容或空白。
+        RedrawWindow(m_tip, NULL, NULL, RDW_INVALIDATE | RDW_UPDATENOW | RDW_NOERASE);
         PlaceTip();
     }
 }
 
 void TreemapWindow::UpdateCursor(int sceneIndex) {
-    if (sceneIndex < 0 || sceneIndex >= (int)m_scene.items.size()) {
-        SetCursor(LoadCursor(NULL, IDC_ARROW));
-        return;
+    int kind = 0;
+    if (sceneIndex >= 0 && sceneIndex < (int)m_scene.items.size() && m_scene.items[(size_t)sceneIndex].canDrill) {
+        kind = 1;
     }
-    const TreemapItem& it = m_scene.items[(size_t)sceneIndex];
-    SetCursor(LoadCursor(NULL, it.canDrill ? IDC_HAND : IDC_ARROW));
+    if (kind == m_cursorKind) return;
+    m_cursorKind = kind;
+    SetCursor(LoadCursor(NULL, kind == 1 ? IDC_HAND : IDC_ARROW));
+}
+
+void TreemapWindow::InvalidateHoverRegion(int oldIndex, int newIndex) {
+    // 只失效旧、新高亮矩形的并集区域，避免整个 Treemap 子窗口重绘。
+    RECT rc;
+    ZeroMemory(&rc, sizeof(rc));
+    bool has = false;
+    const int indices[2] = { oldIndex, newIndex };
+    for (int k = 0; k < 2; ++k) {
+        int idx = indices[k];
+        if (idx < 0 || idx >= (int)m_scene.items.size()) continue;
+        const RectF& r = m_scene.items[(size_t)idx].rect;
+        RECT ir = { (int)std::floor(r.x), (int)std::floor(r.y), (int)std::ceil(r.x + r.w), (int)std::ceil(r.y + r.h) };
+        if (!has) { rc = ir; has = true; }
+        else {
+            rc.left = std::min(rc.left, ir.left);
+            rc.top = std::min(rc.top, ir.top);
+            rc.right = std::max(rc.right, ir.right);
+            rc.bottom = std::max(rc.bottom, ir.bottom);
+        }
+    }
+    if (!has) return;
+    InflateRect(&rc, 10, 10);
+    RECT client;
+    GetClientRect(m_hwnd, &client);
+    RECT clipped;
+    if (!IntersectRect(&clipped, &rc, &client) || clipped.right <= clipped.left || clipped.bottom <= clipped.top) return;
+    // 立即同步重绘高亮区域：连续 WM_MOUSEMOVE 会挤占队列使普通 WM_PAINT 延后，导致方块描边卡顿/慢半拍。
+    RedrawWindow(m_hwnd, &clipped, NULL, RDW_INVALIDATE | RDW_UPDATENOW | RDW_NOERASE);
 }
 
 void TreemapWindow::OnMouseMove(int x, int y) {
@@ -326,11 +367,13 @@ void TreemapWindow::OnMouseMove(int x, int y) {
     }
     UpdateCursor(hit);
     if (hit != m_hover) {
+        int prevHover = m_hover;
         m_hover = hit;
+        // 先同步画方块高亮保证即时视觉反馈，再更新详情面板与悬浮提示。
+        InvalidateHoverRegion(prevHover, hit);
         if (m_host) m_host->TmOnHover(hit);
         if (hit >= 0) UpdateTip(hit);
         else HideTip();
-        Invalidate();
     } else if (hit >= 0) {
         PlaceTip();
     }
@@ -340,9 +383,10 @@ void TreemapWindow::OnMouseLeave() {
     m_tracking = false;
     HideTip();
     if (m_hover != -1) {
+        int prevHover = m_hover;
         m_hover = -1;
         if (m_host) m_host->TmOnHover(-1);
-        Invalidate();
+        InvalidateHoverRegion(prevHover, -1);
     }
 }
 
@@ -377,6 +421,22 @@ LRESULT TreemapWindow::HandleMessage(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) 
             HDC hdc = BeginPaint(hwnd, &ps);
             RECT rc; GetClientRect(hwnd, &rc);
             int w = rc.right - rc.left, h = rc.bottom - rc.top;
+            bool scanning = m_host && m_host->TmScanning();
+            if (!scanning && !m_scene.items.empty() && m_cacheDC && m_cacheW == w && m_cacheH == h && w > 0 && h > 0) {
+                // 快速路径：直接从缓存 DIB 拷贝脏矩形到屏幕，再叠画 hover 边框。
+                // 不再每次创建全屏兼容位图、也不做第二次整窗 BitBlt；DWM 合成下不会闪烁。
+                RECT pr = ps.rcPaint;
+                if (pr.right > pr.left && pr.bottom > pr.top) {
+                    BitBlt(hdc, pr.left, pr.top, pr.right - pr.left, pr.bottom - pr.top,
+                           m_cacheDC, pr.left, pr.top, SRCCOPY);
+                }
+                if (m_hover >= 0) {
+                    Gdiplus::Graphics g(hdc);
+                    DrawHoverHighlight(g, m_scene, m_hover, m_scale);
+                }
+                EndPaint(hwnd, &ps);
+                return 0;
+            }
             if (w > 0 && h > 0) {
                 HDC mem = CreateCompatibleDC(hdc);
                 HBITMAP bmp = CreateCompatibleBitmap(hdc, w, h);
@@ -402,6 +462,10 @@ LRESULT TreemapWindow::HandleMessage(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) 
         case WM_RBUTTONDOWN:
             OnRightClick(GET_X_LPARAM(lp), GET_Y_LPARAM(lp));
             return 0;
+        case WM_SETCURSOR:
+            m_cursorKind = -1;
+            UpdateCursor(m_hover);
+            return 1;
         case WM_NCDESTROY:
             SetWindowLongPtrW(hwnd, GWLP_USERDATA, 0);
             return 0;
